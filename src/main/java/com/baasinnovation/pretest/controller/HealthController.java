@@ -1,5 +1,6 @@
-package com.baasinnovation.pretest.health;
+package com.baasinnovation.pretest.controller;
 
+import com.baasinnovation.pretest.dto.HealthResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;

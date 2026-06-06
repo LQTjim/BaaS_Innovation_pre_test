@@ -1,4 +1,4 @@
-package com.baasinnovation.pretest;
+package com.baasinnovation.pretest.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -31,7 +31,6 @@ class BaasInnovationPreTestApplicationTests extends PostgresIntegrationTest {
 		// try-with-resources 離開 scope 會自動關閉資源
 		try (Connection connection = dataSource.getConnection()) {
 			assertThat(connection.isValid(1)).isTrue();
-			System.out.println("測試" + connection.getMetaData().getDatabaseProductName());
 			assertThat(connection.getMetaData().getDatabaseProductName()).isEqualTo("PostgreSQL");
 		}
 
