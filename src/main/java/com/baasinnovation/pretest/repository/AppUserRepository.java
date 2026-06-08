@@ -8,6 +8,6 @@ import com.baasinnovation.pretest.entity.AppUser;
 
 public interface AppUserRepository extends JpaRepository<AppUser, Long> {
 
-	Optional<AppUser> findByUsername(String username);
+	Optional<AppUser> findByUsernameAndEnabledTrue(String username);
 
 }

@@ -39,6 +39,11 @@ public class GlobalExceptionHandler {
 		return buildErrorResponse(HttpStatus.CONFLICT, "STOCK_UPDATE_REJECTED", "庫存調整失敗");
 	}
 
+	@ExceptionHandler(InsufficientStockException.class)
+	public ResponseEntity<ApiErrorResponse> handleInsufficientStock() {
+		return buildErrorResponse(HttpStatus.CONFLICT, "INSUFFICIENT_STOCK", "庫存不足");
+	}
+
 	private ResponseEntity<ApiErrorResponse> buildErrorResponse(HttpStatus status, String code, String message) {
 		return ResponseEntity.status(status)
 				.body(new ApiErrorResponse(code, message));

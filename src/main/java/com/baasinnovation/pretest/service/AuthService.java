@@ -26,8 +26,7 @@ public class AuthService {
 
 	@Transactional(readOnly = true)
 	public LoginResponse login(LoginRequest request) {
-		AppUser user = appUserRepository.findByUsername(request.username())
-				.filter(AppUser::isEnabled)
+		AppUser user = appUserRepository.findByUsernameAndEnabledTrue(request.username())
 				.filter(candidate -> passwordEncoder.matches(request.password(), candidate.getPasswordHash()))
 				.orElseThrow(InvalidCredentialsException::new);
 
