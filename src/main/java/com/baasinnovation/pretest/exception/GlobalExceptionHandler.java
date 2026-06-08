@@ -5,6 +5,9 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
+
+import jakarta.validation.ConstraintViolationException;
 
 import com.baasinnovation.pretest.dto.ApiErrorResponse;
 
@@ -13,14 +16,32 @@ public class GlobalExceptionHandler {
 
 	@ExceptionHandler(InvalidCredentialsException.class)
 	public ResponseEntity<ApiErrorResponse> handleInvalidCredentials() {
-		return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-				.body(new ApiErrorResponse("AUTH_INVALID_CREDENTIALS", "帳號或密碼不正確"));
+		return buildErrorResponse(HttpStatus.UNAUTHORIZED, "AUTH_INVALID_CREDENTIALS", "帳號或密碼不正確");
 	}
 
-	@ExceptionHandler(MethodArgumentNotValidException.class)
+	@ExceptionHandler({
+			MethodArgumentNotValidException.class,
+			ConstraintViolationException.class,
+			HandlerMethodValidationException.class,
+			InvalidRequestException.class
+	})
 	public ResponseEntity<ApiErrorResponse> handleValidationFailure() {
-		return ResponseEntity.badRequest()
-				.body(new ApiErrorResponse("VALIDATION_FAILED", "請確認輸入資料是否正確"));
+		return buildErrorResponse(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "請確認輸入資料是否正確");
+	}
+
+	@ExceptionHandler(ProductNotFoundException.class)
+	public ResponseEntity<ApiErrorResponse> handleProductNotFound() {
+		return buildErrorResponse(HttpStatus.NOT_FOUND, "PRODUCT_NOT_FOUND", "商品不存在");
+	}
+
+	@ExceptionHandler(StockUpdateRejectedException.class)
+	public ResponseEntity<ApiErrorResponse> handleStockUpdateRejected() {
+		return buildErrorResponse(HttpStatus.CONFLICT, "STOCK_UPDATE_REJECTED", "庫存調整失敗");
+	}
+
+	private ResponseEntity<ApiErrorResponse> buildErrorResponse(HttpStatus status, String code, String message) {
+		return ResponseEntity.status(status)
+				.body(new ApiErrorResponse(code, message));
 	}
 
 }
