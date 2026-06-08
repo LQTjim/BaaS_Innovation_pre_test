@@ -11,11 +11,11 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -32,9 +32,9 @@ import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
 
 import com.baasinnovation.pretest.dto.LoginRequest;
+import com.baasinnovation.pretest.support.AuthTestClient;
 import com.baasinnovation.pretest.support.PostgresIntegrationTest;
 
 @SpringBootTest
@@ -56,6 +56,13 @@ class AuthIntegrationTest extends PostgresIntegrationTest {
 	@Autowired
 	private JwtEncoder jwtEncoder;
 
+	private AuthTestClient authTestClient;
+
+	@BeforeEach
+	void setUp() {
+		authTestClient = new AuthTestClient(mockMvc, objectMapper);
+	}
+
 	@Test
 	void shouldRunFlywayAndSeedUsersWithHashedPasswords() {
 		List<String> roles = jdbcTemplate.queryForList("SELECT code FROM roles ORDER BY code", String.class);
@@ -72,7 +79,7 @@ class AuthIntegrationTest extends PostgresIntegrationTest {
 
 	@Test
 	void adminCanLoginAndReceiveJwt() throws Exception {
-		String token = loginAndReturnToken("admin", "test1234")
+		String token = authTestClient.login("admin", "test1234")
 				.andExpect(jsonPath("$.expiresIn").value(86400))
 				.andExpect(jsonPath("$.username").value("admin"))
 				.andExpect(jsonPath("$.role").value("ADMIN"))
@@ -87,7 +94,7 @@ class AuthIntegrationTest extends PostgresIntegrationTest {
 
 	@Test
 	void userCanLoginAndReceiveJwt() throws Exception {
-		loginAndReturnToken("user", "test1234")
+		authTestClient.login("user", "test1234")
 				.andExpect(jsonPath("$.username").value("user"))
 				.andExpect(jsonPath("$.role").value("USER"));
 	}
@@ -177,23 +184,11 @@ class AuthIntegrationTest extends PostgresIntegrationTest {
 
 	@Test
 	void validTokenShouldPassSecurityFilter() throws Exception {
-		String token = loginAndReturnToken("admin", "test1234").andReturnToken();
+		String token = authTestClient.adminToken();
 
 		mockMvc.perform(get("/api/protected-resource")
 				.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
 				.andExpect(status().isNotFound());
-	}
-
-	private LoginResult loginAndReturnToken(String username, String password) throws Exception {
-		MvcResult result = mockMvc.perform(post("/api/auth/login")
-				.contentType(MediaType.APPLICATION_JSON)
-				.content(objectMapper.writeValueAsString(new LoginRequest(username, password))))
-				.andExpect(status().isOk())
-				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-				.andExpect(jsonPath("$.accessToken").isNotEmpty())
-				.andReturn();
-
-		return new LoginResult(result);
 	}
 
 	private String generateToken(String username, String role, Instant issuedAt, Instant expiresAt) {
@@ -212,26 +207,6 @@ class AuthIntegrationTest extends PostgresIntegrationTest {
 		return tokenEncoder.encode(JwtEncoderParameters.from(
 				JwsHeader.with(MacAlgorithm.HS256).build(),
 				claims)).getTokenValue();
-	}
-
-	private class LoginResult {
-
-		private final MvcResult result;
-
-		LoginResult(MvcResult result) {
-			this.result = result;
-		}
-
-		LoginResult andExpect(org.springframework.test.web.servlet.ResultMatcher matcher) throws Exception {
-			matcher.match(result);
-			return this;
-		}
-
-		String andReturnToken() throws Exception {
-			JsonNode response = objectMapper.readTree(result.getResponse().getContentAsString());
-			return response.get("accessToken").asText();
-		}
-
 	}
 
 }
