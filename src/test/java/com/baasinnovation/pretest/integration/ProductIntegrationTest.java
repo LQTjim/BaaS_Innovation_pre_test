@@ -28,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.baasinnovation.pretest.support.AuthTestClient;
 import com.baasinnovation.pretest.support.PostgresIntegrationTest;
+import com.baasinnovation.pretest.support.ProductTestClient;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -45,9 +46,12 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 
 	private AuthTestClient authTestClient;
 
+	private ProductTestClient productTestClient;
+
 	@BeforeEach
 	void setUp() {
 		authTestClient = new AuthTestClient(mockMvc, objectMapper);
+		productTestClient = new ProductTestClient(mockMvc, objectMapper);
 	}
 
 	@Test
@@ -140,7 +144,7 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 	@Test
 	void listProductsShouldExcludeSoftDeletedProducts() throws Exception {
 		String adminToken = authTestClient.adminToken();
-		Long productId = createProductAndReturnId(adminToken, """
+		Long productId = productTestClient.createAndReturnId(adminToken, """
 				{"name":"暫刪商品","price":100.00,"stockQuantity":3}
 				""");
 
@@ -185,7 +189,7 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 	@Test
 	void getSoftDeletedProductShouldReturnNotFound() throws Exception {
 		String adminToken = authTestClient.adminToken();
-		Long productId = createProductAndReturnId(adminToken, """
+		Long productId = productTestClient.createAndReturnId(adminToken, """
 				{"name":"詳情刪除商品","price":100.00,"stockQuantity":3}
 				""");
 
@@ -258,7 +262,7 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 	@Test
 	void adminCanPatchPartialFieldsWithoutOverwritingStockQuantity() throws Exception {
 		String adminToken = authTestClient.adminToken();
-		Long productId = createProductAndReturnId(adminToken, """
+		Long productId = productTestClient.createAndReturnId(adminToken, """
 				{"name":"待修改商品","description":"保留描述","price":199.00,"stockQuantity":5}
 				""");
 
@@ -279,7 +283,7 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 	@Test
 	void adminCanDecreaseAndIncreaseStockAtomically() throws Exception {
 		String adminToken = authTestClient.adminToken();
-		Long productId = createProductAndReturnId(adminToken, """
+		Long productId = productTestClient.createAndReturnId(adminToken, """
 				{"name":"庫存調整商品","price":100.00,"stockQuantity":5}
 				""");
 
@@ -309,7 +313,7 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 	@Test
 	void adjustStockBelowZeroShouldReturnConflictAndKeepStockQuantity() throws Exception {
 		String adminToken = authTestClient.adminToken();
-		Long productId = createProductAndReturnId(adminToken, """
+		Long productId = productTestClient.createAndReturnId(adminToken, """
 				{"name":"庫存不足商品","price":100.00,"stockQuantity":1}
 				""");
 
@@ -329,7 +333,7 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 	@Test
 	void adjustStockAboveMaxShouldReturnConflictAndKeepStockQuantity() throws Exception {
 		String adminToken = authTestClient.adminToken();
-		Long productId = createProductAndReturnId(adminToken, """
+		Long productId = productTestClient.createAndReturnId(adminToken, """
 				{"name":"庫存上限商品","price":100.00,"stockQuantity":999999}
 				""");
 
@@ -395,7 +399,7 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 	@Test
 	void adjustStockForSoftDeletedProductShouldReturnNotFound() throws Exception {
 		String adminToken = authTestClient.adminToken();
-		Long productId = createProductAndReturnId(adminToken, """
+		Long productId = productTestClient.createAndReturnId(adminToken, """
 				{"name":"刪除後調庫存商品","price":100.00,"stockQuantity":3}
 				""");
 
@@ -416,7 +420,7 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 	@Test
 	void adminCanSoftDeleteProduct() throws Exception {
 		String adminToken = authTestClient.adminToken();
-		Long productId = createProductAndReturnId(adminToken, """
+		Long productId = productTestClient.createAndReturnId(adminToken, """
 				{"name":"刪除商品","price":100.00,"stockQuantity":3}
 				""");
 
@@ -435,19 +439,6 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 
 		assertThat(deleted).isTrue();
 		assertThat(deletedAtCount).isEqualTo(1);
-	}
-
-	private Long createProductAndReturnId(String token, String requestBody) throws Exception {
-		MvcResult result = mockMvc.perform(post("/api/admin/products")
-				.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-				.contentType(MediaType.APPLICATION_JSON)
-				.content(requestBody))
-				.andExpect(status().isCreated())
-				.andReturn();
-
-		return objectMapper.readTree(result.getResponse().getContentAsString())
-				.get("id")
-				.asLong();
 	}
 
 	private Long firstActiveProductId() {
