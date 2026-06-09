@@ -6,6 +6,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import jakarta.validation.ConstraintViolationException;
 
@@ -23,6 +24,7 @@ public class GlobalExceptionHandler {
 			MethodArgumentNotValidException.class,
 			ConstraintViolationException.class,
 			HandlerMethodValidationException.class,
+			MethodArgumentTypeMismatchException.class,
 			InvalidRequestException.class
 	})
 	public ResponseEntity<ApiErrorResponse> handleValidationFailure() {

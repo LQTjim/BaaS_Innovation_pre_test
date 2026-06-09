@@ -5,7 +5,6 @@ import java.util.Optional;
 import java.util.Set;
 
 import jakarta.persistence.LockModeType;
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
@@ -15,8 +14,6 @@ import org.springframework.data.repository.query.Param;
 import com.baasinnovation.pretest.entity.Product;
 
 public interface ProductRepository extends JpaRepository<Product, Long> {
-
-	List<Product> findByDeletedFalse(Pageable pageable);
 
 	Optional<Product> findByIdAndDeletedFalse(Long id);
 
@@ -48,16 +45,5 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
 			@Param("delta") int delta,
 			@Param("minDelta") int minDelta,
 			@Param("maxStockQuantity") int maxStockQuantity);
-
-	@Query(value = """
-			SELECT COUNT(*)
-			FROM (
-			    SELECT 1
-			    FROM products
-			    WHERE deleted = FALSE
-			    LIMIT :limit
-			) counted_products
-			""", nativeQuery = true)
-	long countActiveProductsUpTo(@Param("limit") int limit);
 
 }

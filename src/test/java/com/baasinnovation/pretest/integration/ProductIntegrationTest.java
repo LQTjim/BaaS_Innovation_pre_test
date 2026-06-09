@@ -12,6 +12,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -160,6 +163,199 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 		JsonNode items = objectMapper.readTree(result.getResponse().getContentAsString()).get("items");
 		assertThat(items)
 				.extracting(item -> item.get("id").asLong())
+				.doesNotContain(productId);
+	}
+
+	@Test
+	void listProductsEscapesKeywordLikeWildcards() throws Exception {
+		String adminToken = authTestClient.adminToken();
+		String userToken = authTestClient.userToken();
+		Long percentProductId = productTestClient.createAndReturnId(adminToken, """
+				{"name":"萬用%商品","price":100.00,"stockQuantity":3}
+				""");
+		Long underscoreProductId = productTestClient.createAndReturnId(adminToken, """
+				{"name":"萬用_商品","price":100.00,"stockQuantity":3}
+				""");
+		Long backslashProductId = productTestClient.createAndReturnId(adminToken, """
+				{"name":"萬用\\\\商品","price":100.00,"stockQuantity":3}
+				""");
+		Long normalProductId = productTestClient.createAndReturnId(adminToken, """
+				{"name":"萬用X商品","price":100.00,"stockQuantity":3}
+				""");
+
+		assertThat(searchProductIds(userToken, "%"))
+				.contains(percentProductId)
+				.doesNotContain(normalProductId);
+		assertThat(searchProductIds(userToken, "_"))
+				.contains(underscoreProductId)
+				.doesNotContain(normalProductId);
+		assertThat(searchProductIds(userToken, "\\"))
+				.contains(backslashProductId)
+				.doesNotContain(normalProductId);
+	}
+
+	@Test
+	void listProductsTreatsBlankKeywordAsNoKeyword() throws Exception {
+		String token = authTestClient.userToken();
+
+		JsonNode blankKeywordResponse = responseBodyFrom(mockMvc.perform(get("/api/products")
+				.param("keyword", "   ")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andReturn());
+		JsonNode noKeywordResponse = responseBodyFrom(mockMvc.perform(get("/api/products")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andReturn());
+
+		assertThat(blankKeywordResponse).isEqualTo(noKeywordResponse);
+	}
+
+	@Test
+	void listProductsWithTooLongKeywordShouldReturnValidationError() throws Exception {
+		String token = authTestClient.userToken();
+
+		mockMvc.perform(get("/api/products")
+				.param("keyword", "a".repeat(101))
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+	}
+
+	@Test
+	void listProductsCanFilterByPriceRange() throws Exception {
+		String adminToken = authTestClient.adminToken();
+		String userToken = authTestClient.userToken();
+		Long lowPriceProductId = productTestClient.createAndReturnId(adminToken, "價格區間商品 Low", "100.00", 3);
+		Long middlePriceProductId = productTestClient.createAndReturnId(adminToken, "價格區間商品 Middle", "200.00", 3);
+		Long highPriceProductId = productTestClient.createAndReturnId(adminToken, "價格區間商品 High", "300.00", 3);
+
+		List<Long> productIds = productIdsFrom(mockMvc.perform(get("/api/products")
+				.param("keyword", "價格區間商品")
+				.param("minPrice", "150.00")
+				.param("maxPrice", "250.00")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+				.andExpect(status().isOk())
+				.andReturn());
+
+		assertThat(productIds)
+				.containsExactly(middlePriceProductId)
+				.doesNotContain(lowPriceProductId, highPriceProductId);
+	}
+
+	@Test
+	void listProductsWithInvalidPriceRangeShouldReturnValidationError() throws Exception {
+		String token = authTestClient.userToken();
+
+		mockMvc.perform(get("/api/products")
+				.param("minPrice", "300.00")
+				.param("maxPrice", "100.00")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+	}
+
+	@Test
+	void listProductsWithTooManyPriceFractionDigitsShouldReturnValidationError() throws Exception {
+		String token = authTestClient.userToken();
+
+		mockMvc.perform(get("/api/products")
+				.param("minPrice", "10.001")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+	}
+
+	@Test
+	void listProductsWithNegativePriceShouldReturnValidationError() throws Exception {
+		String token = authTestClient.userToken();
+
+		mockMvc.perform(get("/api/products")
+				.param("minPrice", "-1.00")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+		mockMvc.perform(get("/api/products")
+				.param("maxPrice", "-1.00")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+	}
+
+	@Test
+	void listProductsCanFilterInStockOnly() throws Exception {
+		String adminToken = authTestClient.adminToken();
+		String userToken = authTestClient.userToken();
+		Long outOfStockProductId = productTestClient.createAndReturnId(adminToken, "庫存篩選商品 Empty", "100.00", 0);
+		Long inStockProductId = productTestClient.createAndReturnId(adminToken, "庫存篩選商品 Available", "100.00", 2);
+
+		List<Long> productIds = productIdsFrom(mockMvc.perform(get("/api/products")
+				.param("keyword", "庫存篩選商品")
+				.param("inStockOnly", "true")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+				.andExpect(status().isOk())
+				.andReturn());
+
+		assertThat(productIds)
+				.containsExactly(inStockProductId)
+				.doesNotContain(outOfStockProductId);
+	}
+
+	@Test
+	void listProductsCanSortByCreatedAtAndPrice() throws Exception {
+		String adminToken = authTestClient.adminToken();
+		String userToken = authTestClient.userToken();
+		Long firstCreatedProductId = productTestClient.createAndReturnId(adminToken, "排序商品 Created First", "300.00", 3);
+		Long secondCreatedProductId = productTestClient.createAndReturnId(adminToken, "排序商品 Created Second", "100.00", 3);
+		Long thirdCreatedProductId = productTestClient.createAndReturnId(adminToken, "排序商品 Created Third", "200.00", 3);
+		jdbcTemplate.update("""
+				UPDATE products
+				SET created_at = TIMESTAMPTZ '2026-01-01 00:00:00+00'
+				WHERE id = ?
+				""", firstCreatedProductId);
+		jdbcTemplate.update("""
+				UPDATE products
+				SET created_at = TIMESTAMPTZ '2026-01-02 00:00:00+00'
+				WHERE id = ?
+				""", secondCreatedProductId);
+		jdbcTemplate.update("""
+				UPDATE products
+				SET created_at = TIMESTAMPTZ '2026-01-03 00:00:00+00'
+				WHERE id = ?
+				""", thirdCreatedProductId);
+
+		assertThat(searchProductIds(userToken, "排序商品", "created_desc"))
+				.containsExactly(thirdCreatedProductId, secondCreatedProductId, firstCreatedProductId);
+		assertThat(searchProductIds(userToken, "排序商品", "created_asc"))
+				.containsExactly(firstCreatedProductId, secondCreatedProductId, thirdCreatedProductId);
+		assertThat(searchProductIds(userToken, "排序商品", "price_desc"))
+				.containsExactly(firstCreatedProductId, thirdCreatedProductId, secondCreatedProductId);
+		assertThat(searchProductIds(userToken, "排序商品", "price_asc"))
+				.containsExactly(secondCreatedProductId, thirdCreatedProductId, firstCreatedProductId);
+	}
+
+	@Test
+	void listProductsWithInvalidSortShouldReturnValidationError() throws Exception {
+		String token = authTestClient.userToken();
+
+		mockMvc.perform(get("/api/products")
+				.param("sort", "id_desc")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+	}
+
+	@Test
+	void listProductsSearchShouldExcludeSoftDeletedProducts() throws Exception {
+		String adminToken = authTestClient.adminToken();
+		Long productId = productTestClient.createAndReturnId(adminToken, "搜尋刪除商品", "100.00", 3);
+
+		mockMvc.perform(delete("/api/admin/products/{id}", productId)
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+				.andExpect(status().isNoContent());
+
+		assertThat(searchProductIds(adminToken, "搜尋刪除商品"))
 				.doesNotContain(productId);
 	}
 
@@ -452,6 +648,34 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 				"SELECT stock_quantity FROM products WHERE id = ?",
 				Integer.class,
 				productId);
+	}
+
+	private List<Long> searchProductIds(String token, String keyword) throws Exception {
+		return productIdsFrom(mockMvc.perform(get("/api/products")
+				.param("keyword", keyword)
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andReturn());
+	}
+
+	private List<Long> searchProductIds(String token, String keyword, String sort) throws Exception {
+		return productIdsFrom(mockMvc.perform(get("/api/products")
+				.param("keyword", keyword)
+				.param("sort", sort)
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+				.andExpect(status().isOk())
+				.andReturn());
+	}
+
+	private List<Long> productIdsFrom(MvcResult result) throws Exception {
+		JsonNode items = responseBodyFrom(result).get("items");
+		List<Long> productIds = new ArrayList<>();
+		items.forEach(item -> productIds.add(item.get("id").asLong()));
+		return productIds;
+	}
+
+	private JsonNode responseBodyFrom(MvcResult result) throws Exception {
+		return objectMapper.readTree(result.getResponse().getContentAsString());
 	}
 
 }

@@ -1,10 +1,9 @@
 package com.baasinnovation.pretest.service;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,7 +16,9 @@ import com.baasinnovation.pretest.entity.Product;
 import com.baasinnovation.pretest.exception.InvalidRequestException;
 import com.baasinnovation.pretest.exception.ProductNotFoundException;
 import com.baasinnovation.pretest.exception.StockUpdateRejectedException;
+import com.baasinnovation.pretest.model.ProductSearchCriteria;
 import com.baasinnovation.pretest.repository.ProductRepository;
+import com.baasinnovation.pretest.repository.ProductSearchRepository;
 
 @Service
 public class ProductService {
@@ -30,28 +31,41 @@ public class ProductService {
 
 	private final ProductRepository productRepository;
 
-	public ProductService(ProductRepository productRepository) {
+	private final ProductSearchRepository productSearchRepository;
+
+	public ProductService(ProductRepository productRepository, ProductSearchRepository productSearchRepository) {
 		this.productRepository = productRepository;
+		this.productSearchRepository = productSearchRepository;
 	}
 
 	@Transactional(readOnly = true)
-	public ProductListResponse listProducts(int page, int size) {
-		validatePageWithinCountLimit(page, size);
+	public ProductListResponse listProducts(String keyword,
+			BigDecimal minPrice,
+			BigDecimal maxPrice,
+			boolean inStockOnly,
+			String sort,
+			int page,
+			int size) {
+		ProductSearchCriteria criteria = new ProductSearchCriteria(
+				keyword,
+				minPrice,
+				maxPrice,
+				inStockOnly,
+				sort,
+				page,
+				size);
+		validateSearchCriteria(criteria);
+		validatePageWithinCountLimit(criteria.page(), criteria.size());
 
-		PageRequest pageRequest = PageRequest.of(
-				page - 1,
-				size,
-				Sort.by(Sort.Direction.DESC, "id"));
-
-		List<ProductResponse> items = productRepository.findByDeletedFalse(pageRequest)
+		List<ProductResponse> items = productSearchRepository.search(criteria)
 				.stream()
 				.map(ProductResponse::from)
 				.toList();
 
-		long cappedTotal = productRepository.countActiveProductsUpTo(MAX_COUNT_LIMIT);
-		int totalPages = calculateTotalPages(cappedTotal, size);
+		long cappedTotal = productSearchRepository.countUpTo(criteria, MAX_COUNT_LIMIT);
+		int totalPages = calculateTotalPages(cappedTotal, criteria.size());
 
-		return new ProductListResponse(items, page, size, totalPages);
+		return new ProductListResponse(items, criteria.page(), criteria.size(), totalPages);
 	}
 
 	@Transactional(readOnly = true)
@@ -115,6 +129,14 @@ public class ProductService {
 	private Product findActiveProduct(Long id) {
 		return productRepository.findByIdAndDeletedFalse(id)
 				.orElseThrow(ProductNotFoundException::new);
+	}
+
+	private void validateSearchCriteria(ProductSearchCriteria criteria) {
+		BigDecimal minPrice = criteria.minPrice();
+		BigDecimal maxPrice = criteria.maxPrice();
+		if (minPrice != null && maxPrice != null && minPrice.compareTo(maxPrice) > 0) {
+			throw new InvalidRequestException();
+		}
 	}
 
 	private void validatePageWithinCountLimit(int page, int size) {
