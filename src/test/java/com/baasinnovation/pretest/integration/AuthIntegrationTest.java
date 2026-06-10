@@ -134,6 +134,79 @@ class AuthIntegrationTest extends PostgresIntegrationTest {
 	}
 
 	@Test
+	void publicEndpointsShouldBypassRateLimit() throws Exception {
+		for (int i = 0; i < 10; i++) {
+			mockMvc.perform(get("/api/health"))
+					.andExpect(status().isOk());
+		}
+	}
+
+	@Test
+	void loginRateLimitShouldUseRemoteAddress() throws Exception {
+		for (int i = 0; i < 5; i++) {
+			mockMvc.perform(post("/api/auth/login")
+					.with(request -> {
+						request.setRemoteAddr("203.0.113.10");
+						return request;
+					})
+					.contentType(MediaType.APPLICATION_JSON)
+					.content("""
+							{"username":"admin","password":"wrong-password"}
+							"""))
+					.andExpect(status().isUnauthorized())
+					.andExpect(jsonPath("$.code").value("AUTH_INVALID_CREDENTIALS"));
+		}
+
+		mockMvc.perform(post("/api/auth/login")
+				.with(request -> {
+					request.setRemoteAddr("203.0.113.10");
+					return request;
+				})
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"username":"admin","password":"wrong-password"}
+						"""))
+				.andExpect(status().isTooManyRequests())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.code").value("RATE_LIMIT_EXCEEDED"))
+				.andExpect(jsonPath("$.message").value("請求過於頻繁"));
+
+		mockMvc.perform(post("/api/auth/login")
+				.with(request -> {
+					request.setRemoteAddr("203.0.113.11");
+					return request;
+				})
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"username":"admin","password":"wrong-password"}
+						"""))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value("AUTH_INVALID_CREDENTIALS"));
+	}
+
+	@Test
+	void authenticatedRateLimitShouldUseUsername() throws Exception {
+		String adminToken = generateToken("admin", "ADMIN", Instant.now(), Instant.now().plusSeconds(3_600));
+		String userToken = generateToken("user", "USER", Instant.now(), Instant.now().plusSeconds(3_600));
+
+		for (int i = 0; i < 60; i++) {
+			mockMvc.perform(get("/api/protected-resource")
+					.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+					.andExpect(status().isNotFound());
+		}
+
+		mockMvc.perform(get("/api/protected-resource")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+				.andExpect(status().isTooManyRequests())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.code").value("RATE_LIMIT_EXCEEDED"));
+
+		mockMvc.perform(get("/api/protected-resource")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+				.andExpect(status().isNotFound());
+	}
+
+	@Test
 	void protectedEndpointWithoutTokenShouldReturnJsonUnauthorizedError() throws Exception {
 		mockMvc.perform(get("/api/protected-resource"))
 				.andExpect(status().isUnauthorized())
