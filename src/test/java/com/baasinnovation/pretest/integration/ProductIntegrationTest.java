@@ -2,6 +2,7 @@ package com.baasinnovation.pretest.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -418,6 +419,29 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 	}
 
 	@Test
+	void adminCreateProductShouldCreateAuditLog() throws Exception {
+		String adminToken = authTestClient.adminToken();
+		Long productId = productTestClient.createAndReturnId(adminToken, """
+				{"name":"Audit 新增商品","description":"Audit 描述","price":500.00,"stockQuantity":8}
+				""");
+
+		JsonNode auditLog = firstAuditLog(adminToken, productId, "PRODUCT_CREATED");
+
+		assertThat(auditLog.get("productId").asLong()).isEqualTo(productId);
+		assertThat(auditLog.get("actorUsername").asText()).isEqualTo("admin");
+		assertThat(auditLog.get("action").asText()).isEqualTo("PRODUCT_CREATED");
+		assertThat(auditLog.get("createdAt").asText()).isNotBlank();
+		assertThat(auditLog.at("/changes/name/before").isNull()).isTrue();
+		assertThat(auditLog.at("/changes/name/after").asText()).isEqualTo("Audit 新增商品");
+		assertThat(auditLog.at("/changes/description/before").isNull()).isTrue();
+		assertThat(auditLog.at("/changes/description/after").asText()).isEqualTo("Audit 描述");
+		assertThat(auditLog.at("/changes/price/before").isNull()).isTrue();
+		assertThat(auditLog.at("/changes/price/after").decimalValue()).isEqualByComparingTo("500.00");
+		assertThat(auditLog.at("/changes/stockQuantity/before").isNull()).isTrue();
+		assertThat(auditLog.at("/changes/stockQuantity/after").asInt()).isEqualTo(8);
+	}
+
+	@Test
 	void userCannotCreatePatchOrDeleteProduct() throws Exception {
 		String userToken = authTestClient.userToken();
 		Long productId = firstActiveProductId();
@@ -477,6 +501,52 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 	}
 
 	@Test
+	void adminPatchProductShouldCreateAuditLogOnlyForChangedFields() throws Exception {
+		String adminToken = authTestClient.adminToken();
+		Long productId = productTestClient.createAndReturnId(adminToken, """
+				{"name":"Audit 待修改商品","description":"保留描述","price":199.00,"stockQuantity":5}
+				""");
+
+		mockMvc.perform(patch("/api/admin/products/{id}", productId)
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"name":"Audit 修改後商品","price":299.00}
+						"""))
+				.andExpect(status().isOk());
+
+		JsonNode auditLog = firstAuditLog(adminToken, productId, "PRODUCT_UPDATED");
+		JsonNode changes = auditLog.get("changes");
+
+		assertThat(auditLog.get("actorUsername").asText()).isEqualTo("admin");
+		assertThat(changes.at("/name/before").asText()).isEqualTo("Audit 待修改商品");
+		assertThat(changes.at("/name/after").asText()).isEqualTo("Audit 修改後商品");
+		assertThat(changes.at("/price/before").decimalValue()).isEqualByComparingTo("199.00");
+		assertThat(changes.at("/price/after").decimalValue()).isEqualByComparingTo("299.00");
+		assertThat(changes.has("description")).isFalse();
+		assertThat(changes.has("stockQuantity")).isFalse();
+	}
+
+	@Test
+	void patchProductWithoutActualChangesShouldNotCreateAuditLog() throws Exception {
+		String adminToken = authTestClient.adminToken();
+		Long productId = productTestClient.createAndReturnId(adminToken, """
+				{"name":"Audit 無異動商品","price":100.00,"stockQuantity":5}
+				""");
+		Integer auditCountBefore = auditLogCount(productId, "PRODUCT_UPDATED");
+
+		mockMvc.perform(patch("/api/admin/products/{id}", productId)
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"name":"Audit 無異動商品","price":100.0}
+						"""))
+				.andExpect(status().isOk());
+
+		assertThat(auditLogCount(productId, "PRODUCT_UPDATED")).isEqualTo(auditCountBefore);
+	}
+
+	@Test
 	void adminCanDecreaseAndIncreaseStockAtomically() throws Exception {
 		String adminToken = authTestClient.adminToken();
 		Long productId = productTestClient.createAndReturnId(adminToken, """
@@ -507,11 +577,34 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 	}
 
 	@Test
+	void adminAdjustStockShouldCreateAuditLogWithBeforeAndAfterStockQuantity() throws Exception {
+		String adminToken = authTestClient.adminToken();
+		Long productId = productTestClient.createAndReturnId(adminToken, """
+				{"name":"Audit 庫存商品","price":100.00,"stockQuantity":5}
+				""");
+
+		mockMvc.perform(patch("/api/admin/products/{id}/stock", productId)
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"delta":-2}
+						"""))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.stockQuantity").value(3));
+
+		JsonNode auditLog = firstAuditLog(adminToken, productId, "PRODUCT_STOCK_ADJUSTED");
+
+		assertThat(auditLog.at("/changes/stockQuantity/before").asInt()).isEqualTo(5);
+		assertThat(auditLog.at("/changes/stockQuantity/after").asInt()).isEqualTo(3);
+	}
+
+	@Test
 	void adjustStockBelowZeroShouldReturnConflictAndKeepStockQuantity() throws Exception {
 		String adminToken = authTestClient.adminToken();
 		Long productId = productTestClient.createAndReturnId(adminToken, """
 				{"name":"庫存不足商品","price":100.00,"stockQuantity":1}
 				""");
+		Integer auditCountBefore = auditLogCount(productId, "PRODUCT_STOCK_ADJUSTED");
 
 		mockMvc.perform(patch("/api/admin/products/{id}/stock", productId)
 				.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
@@ -524,6 +617,7 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 				.andExpect(jsonPath("$.message").value("庫存調整失敗"));
 
 		assertThat(stockQuantityOf(productId)).isEqualTo(1);
+		assertThat(auditLogCount(productId, "PRODUCT_STOCK_ADJUSTED")).isEqualTo(auditCountBefore);
 	}
 
 	@Test
@@ -549,6 +643,7 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 	void adjustStockWithInvalidDeltaShouldReturnValidationError() throws Exception {
 		String adminToken = authTestClient.adminToken();
 		Long productId = firstActiveProductId();
+		Integer auditCountBefore = auditLogCount(productId, "PRODUCT_STOCK_ADJUSTED");
 
 		mockMvc.perform(patch("/api/admin/products/{id}/stock", productId)
 				.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
@@ -576,6 +671,8 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 						"""))
 				.andExpect(status().isBadRequest())
 				.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+		assertThat(auditLogCount(productId, "PRODUCT_STOCK_ADJUSTED")).isEqualTo(auditCountBefore);
 	}
 
 	@Test
@@ -637,6 +734,83 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 		assertThat(deletedAtCount).isEqualTo(1);
 	}
 
+	@Test
+	void adminSoftDeleteProductShouldCreateAuditLog() throws Exception {
+		String adminToken = authTestClient.adminToken();
+		Long productId = productTestClient.createAndReturnId(adminToken, """
+				{"name":"Audit 刪除商品","price":100.00,"stockQuantity":3}
+				""");
+
+		mockMvc.perform(delete("/api/admin/products/{id}", productId)
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+				.andExpect(status().isNoContent());
+
+		JsonNode auditLog = firstAuditLog(adminToken, productId, "PRODUCT_DELETED");
+
+		assertThat(auditLog.at("/changes/deleted/before").asBoolean()).isFalse();
+		assertThat(auditLog.at("/changes/deleted/after").asBoolean()).isTrue();
+		assertThat(auditLog.at("/changes/deletedAt/before").isNull()).isTrue();
+		assertThat(auditLog.at("/changes/deletedAt/after").asText()).isNotBlank();
+	}
+
+	@Test
+	void adminCanQueryProductAuditLogsByProductIdAndAction() throws Exception {
+		String adminToken = authTestClient.adminToken();
+		Long firstProductId = productTestClient.createAndReturnId(adminToken, "Audit 查詢商品 A", "100.00", 3);
+		Long secondProductId = productTestClient.createAndReturnId(adminToken, "Audit 查詢商品 B", "100.00", 3);
+
+		mockMvc.perform(get("/api/admin/product-audit-logs")
+				.param("productId", firstProductId.toString())
+				.param("action", "PRODUCT_CREATED")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items", hasSize(1)))
+				.andExpect(jsonPath("$.items[0].productId").value(firstProductId))
+				.andExpect(jsonPath("$.items[0].action").value("PRODUCT_CREATED"))
+				.andExpect(jsonPath("$.page").value(1))
+				.andExpect(jsonPath("$.size").value(20))
+				.andExpect(jsonPath("$.totalPages").value(1));
+
+		assertThat(auditLogCount(secondProductId, "PRODUCT_CREATED")).isEqualTo(1);
+	}
+
+	@Test
+	void auditLogQueryShouldRequireAdminRole() throws Exception {
+		String userToken = authTestClient.userToken();
+
+		mockMvc.perform(get("/api/admin/product-audit-logs")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("AUTH_FORBIDDEN"));
+
+		mockMvc.perform(get("/api/admin/product-audit-logs"))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value("AUTH_UNAUTHORIZED"));
+	}
+
+	@Test
+	void auditLogQueryWithInvalidParamsShouldReturnValidationError() throws Exception {
+		String adminToken = authTestClient.adminToken();
+
+		mockMvc.perform(get("/api/admin/product-audit-logs")
+				.param("action", "INVALID_ACTION")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+		mockMvc.perform(get("/api/admin/product-audit-logs")
+				.param("page", "0")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+		mockMvc.perform(get("/api/admin/product-audit-logs")
+				.param("size", "101")
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+	}
+
 	private Long firstActiveProductId() {
 		return jdbcTemplate.queryForObject(
 				"SELECT id FROM products WHERE deleted = FALSE ORDER BY id DESC LIMIT 1",
@@ -648,6 +822,26 @@ class ProductIntegrationTest extends PostgresIntegrationTest {
 				"SELECT stock_quantity FROM products WHERE id = ?",
 				Integer.class,
 				productId);
+	}
+
+	private Integer auditLogCount(Long productId, String action) {
+		return jdbcTemplate.queryForObject(
+				"SELECT COUNT(*) FROM product_audit_logs WHERE product_id = ? AND action = ?",
+				Integer.class,
+				productId,
+				action);
+	}
+
+	private JsonNode firstAuditLog(String adminToken, Long productId, String action) throws Exception {
+		JsonNode items = responseBodyFrom(mockMvc.perform(get("/api/admin/product-audit-logs")
+				.param("productId", productId.toString())
+				.param("action", action)
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items", hasSize(1)))
+				.andReturn())
+				.get("items");
+		return items.get(0);
 	}
 
 	private List<Long> searchProductIds(String token, String keyword) throws Exception {

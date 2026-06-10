@@ -7,7 +7,6 @@ import java.util.Set;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
-import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -28,22 +27,5 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
 			ORDER BY p.id ASC
 			""")
 	List<Product> findActiveByIdInForUpdate(@Param("ids") Set<Long> ids);
-
-	@Modifying(clearAutomatically = true, flushAutomatically = true)
-	@Query(value = """
-			UPDATE products
-			SET stock_quantity = stock_quantity + :delta,
-			    updated_at = CURRENT_TIMESTAMP
-			WHERE id = :id
-			  AND deleted = FALSE
-			  AND :delta <> 0
-			  AND :delta BETWEEN :minDelta AND :maxStockQuantity
-			  AND stock_quantity BETWEEN 0 AND :maxStockQuantity
-			  AND stock_quantity + :delta BETWEEN 0 AND :maxStockQuantity
-			""", nativeQuery = true)
-	int adjustStockAtomically(@Param("id") Long id,
-			@Param("delta") int delta,
-			@Param("minDelta") int minDelta,
-			@Param("maxStockQuantity") int maxStockQuantity);
 
 }
